@@ -9,7 +9,8 @@ import webbrowser
 from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPropertyAnimation, QRect, QRectF, Qt,
                             QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import (QAction, QColor, QFont, QGuiApplication, QKeySequence, QLinearGradient,
-                           QPainter, QPen, QPixmap, QRadialGradient, QShortcut)
+                           QPainter, QPen, QPixmap, QRadialGradient, QShortcut,
+                           QConicalGradient)
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect,
                                QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton,
                                QSystemTrayIcon, QVBoxLayout, QWidget)
@@ -60,6 +61,10 @@ QPushButton[kind="soft"]:hover {{
 }}
 QPushButton[kind="soft"]:pressed {{
     background: rgba(99, 102, 241, 0.20);
+}}
+#Glass:hover {{
+    border-color: {theme.ACCENT};
+    background: rgba(99, 102, 241, 0.05);
 }}
 QPushButton[kind="primary"] {{
     background: {theme.ACCENT_GRADIENT};
@@ -466,13 +471,45 @@ class DeveloperWindow(QWidget):
             f"{s.compat}\n{s.install_path}")
 
 
+class GradientLabel(QLabel):
+    """Заголовок с градиентом синий→фиолетовый."""
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._angle = 0.0
+        self._angle_anim = QVariantAnimation(self, startValue=0.0, endValue=360.0,
+                                             duration=8000, loopCount=-1)
+        self._angle_anim.valueChanged.connect(lambda v: self._set("_angle", v))
+        self._angle_anim.start()
+
+    def _set(self, name, value):
+        setattr(self, name, float(value))
+        self.update()
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        grad = QConicalGradient(self.rect().center(), self._angle)
+        grad.setColorAt(0, QColor("#6366F1"))   # синий
+        grad.setColorAt(0.5, QColor("#A855F7"))  # фиолетовый
+        grad.setColorAt(1, QColor("#6366F1"))
+        p.setPen(QPen(grad, 2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(self.rect().adjusted(4, 4, -4, -4), 12, 12)
+
+
 class StatusCard(QFrame):
-    """Красивая карточка статуса с иконкой и значением."""
+    """Красивая карточка статуса с иконкой, значением и hover-эффектом."""
 
     def __init__(self, title: str, value: str, icon: str, parent=None):
         super().__init__(parent)
         self.setObjectName("Glass")
         self.setFixedSize(230, 100)
+        self._hover = 0.0
+        self._hover_anim = QVariantAnimation(self, duration=200, easingCurve=QEasingCurve.OutCubic)
+        self._hover_anim.valueChanged.connect(lambda v: self._set("_hover", v))
+
         lay = QHBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 14)
         lay.setSpacing(12)
@@ -491,6 +528,43 @@ class StatusCard(QFrame):
         self.value_lab.setFont(theme.body_font(16, QFont.Weight.DemiBold))
         text_col.addWidget(self.value_lab)
         lay.addLayout(text_col, 1)
+
+    def _set(self, name, value):
+        setattr(self, name, float(value))
+        self.update()
+
+    def enterEvent(self, e):
+        self._animate(self._hover_anim, self._hover, 1.0)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._animate(self._hover_anim, self._hover, 0.0)
+        super().leaveEvent(e)
+
+    def _animate(self, anim: QVariantAnimation, current: float, target: float):
+        anim.stop()
+        anim.setStartValue(current)
+        anim.setEndValue(target)
+        anim.start()
+
+    def paintEvent(self, e):
+        # Подсветка при наведении.
+        if self._hover > 0:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            glow = QColor(99, 102, 241, int(30 * self._hover))
+            p.setPen(Qt.NoPen)
+            p.setBrush(glow)
+            p.drawRoundedRect(self.rect().adjusted(2, 2, -2, -2), 18, 18)
+        super().paintEvent(e)
+
+    def set_value(self, value: str):
+        """Анимированное обновление значения."""
+        if self.value_lab.text() != value:
+            self.value_lab.setText(value)
+            self.value_lab.setStyleSheet(f"color:{theme.ACCENT}; font-size: 18px; font-weight: 700;")
+            QTimer.singleShot(300, lambda: self.value_lab.setStyleSheet(
+                f"color:{theme.ACCENT}; font-size: 18px; font-weight: 700;"))
 
 
 class MainWindow(QWidget):
@@ -562,8 +636,16 @@ class MainWindow(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 14), 1))
         p.drawRect(self.rect().adjusted(0, 0, -1, -1))
 
-        # Водяной знак owcode (кликабельный).
-        p.setPen(QPen(qc(theme.FAINT, 150), 1))
+        # Водяной знак owcode (кликабельный, с пульсацией).
+        if not hasattr(self, '_wm_pulse'):
+            self._wm_pulse = 0.0
+            self._wm_pulse_anim = QVariantAnimation(self, startValue=0.0, endValue=1.0,
+                                                    duration=3000, loopCount=-1)
+            self._wm_pulse_anim.valueChanged.connect(lambda v: self._set("_wm_pulse", v))
+            self._wm_pulse_anim.start()
+
+        alpha = int(120 + 60 * (0.5 + 0.5 * abs(1 - 2 * self._wm_pulse)))
+        p.setPen(QPen(qc(theme.FAINT, alpha), 1))
         wm_font = QFont(theme.HEADING_FAMILY, 17)
         wm_font.setWeight(QFont.Weight.DemiBold)
         p.setFont(wm_font)
@@ -573,6 +655,10 @@ class MainWindow(QWidget):
         th = fm.height()
         self._wm_rect = QRect(WIN_W - tw - 28, WIN_H - th - 8, tw, th)
         p.drawText(self._wm_rect, Qt.AlignVCenter | Qt.AlignRight, wm_text)
+
+    def _set(self, name, value):
+        setattr(self, name, float(value))
+        self.update()
 
     def _fade_in_step(self, v):
         self.setWindowOpacity(v)
@@ -610,8 +696,8 @@ class MainWindow(QWidget):
         # Верхний stretch для вертикального центрирования.
         lay.addStretch(1)
 
-        # Большой заголовок "4:3".
-        title = QLabel("4:3")
+        # Большой градиентный заголовок "4:3".
+        title = GradientLabel("4:3")
         title.setFont(theme.heading_font(96, 0.0, QFont.Weight.Black))
         title.setAlignment(Qt.AlignCenter)
         lay.addWidget(title)
@@ -651,8 +737,9 @@ class MainWindow(QWidget):
         lay.addWidget(self.message)
 
         # Кнопка Настройки — под кнопкой "Включить 4:3", по центру.
-        self.settings_btn = _button("Настройки", "soft", lambda: self.settings.open_panel())
-        self.settings_btn.setFixedSize(200, 44)
+        self.settings_btn = _button("\u2699  Настройки", "soft", lambda: self.settings.open_panel())
+        self.settings_btn.setFixedSize(220, 48)
+        self.settings_btn.setCursor(Qt.PointingHandCursor)
         lay.addWidget(self.settings_btn, alignment=Qt.AlignCenter)
         lay.addSpacing(20)
 
@@ -661,9 +748,9 @@ class MainWindow(QWidget):
 
     def _on_resolution_changed(self, mode: str):
         if mode == RESOLUTION_FHD:
-            self.card_res.value_lab.setText("1440×1080")
+            self.card_res.set_value("1440×1080")
         else:
-            self.card_res.value_lab.setText("1728×1440")
+            self.card_res.set_value("1728×1440")
 
     def showEvent(self, e):
         super().showEvent(e)
