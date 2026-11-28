@@ -7,7 +7,7 @@ import sys
 import webbrowser
 
 from PySide6.QtCore import (QEasingCurve, QObject, QPoint, QPropertyAnimation, QRect, QRectF, Qt,
-                            QVariantAnimation, Signal)
+                            QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import (QAction, QColor, QFont, QGuiApplication, QKeySequence, QLinearGradient,
                            QPainter, QPen, QPixmap, QRadialGradient, QShortcut)
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QGraphicsOpacityEffect,
@@ -338,8 +338,15 @@ class SettingsPanel(QWidget):
         eff = QGraphicsOpacityEffect(self.panel)
         eff.setOpacity(v)
         self.panel.setGraphicsEffect(eff)
-        self.panel.setFixedSize(self.panel_w, int(self.panel_h * (0.9 + 0.1 * v)))
-        self._reposition_panel()
+        # Slide-up: panel starts slightly below center and moves up as it fades in.
+        slide = int(self.panel_h * 0.12 * (1.0 - v))
+        self.panel.setFixedSize(self.panel_w, self.panel_h)
+        parent = self.parentWidget()
+        if parent:
+            x = (parent.width() - self.panel.width()) // 2
+            y = (parent.height() - self.panel.height()) // 2 + slide
+            self.panel.move(x, y)
+            self.scrim.setGeometry(parent.rect())
 
     def _anim_finished(self):
         if self._opacity == 0.0:
@@ -364,6 +371,11 @@ class SettingsPanel(QWidget):
         self.show()
         self.raise_()
         self._reposition_panel()
+        # Start slightly below center for slide-up effect.
+        self.panel.move(
+            (parent.width() - self.panel_w) // 2,
+            (parent.height() - self.panel_h) // 2 + int(self.panel_h * 0.12),
+        )
         self._fade_anim.stop()
         self._fade_anim.setStartValue(0.0)
         self._fade_anim.setEndValue(1.0)
@@ -520,6 +532,9 @@ class MainWindow(QWidget):
         self.setWindowOpacity(0.0)
         self._fade_in_anim.start()
 
+        # Staggered entrance for cards and button after window fade-in.
+        self._fade_in_anim.finished.connect(self._staggered_entrance)
+
         if "--dev" in sys.argv:
             self.dev.show()
 
@@ -561,6 +576,25 @@ class MainWindow(QWidget):
 
     def _fade_in_step(self, v):
         self.setWindowOpacity(v)
+
+    def _staggered_entrance(self):
+        """Поочерёдно Appear карточки и кнопку после появления окна."""
+        items = [
+            (self.card_status, 60),
+            (self.card_res, 120),
+            (self.button, 200),
+            (self.message, 280),
+            (self.settings_btn, 340),
+        ]
+        for widget, delay in items:
+            eff = QGraphicsOpacityEffect(widget)
+            widget.setGraphicsEffect(eff)
+            eff.setOpacity(0.0)
+            anim = QVariantAnimation(self, duration=400, easingCurve=QEasingCurve.OutCubic)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.valueChanged.connect(lambda v, e=eff: e.setOpacity(v))
+            QTimer.singleShot(delay, anim.start)
 
     # -- layout ----------------------------------------------------------------------------------------
     def _build_content(self):

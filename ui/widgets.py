@@ -42,9 +42,12 @@ class ToggleButton(QAbstractButton):
         self._armed = 0.0      # 0 = enable look, 1 = disable look
         self._sweep = 0.0
         self._pulse = 0.0
+        self._hover_scale = 0.0  # subtle scale-up on hover
 
         self._hover_anim = QVariantAnimation(self, duration=180, easingCurve=QEasingCurve.OutCubic)
         self._hover_anim.valueChanged.connect(lambda v: self._set("_hover", v))
+        self._hover_scale_anim = QVariantAnimation(self, duration=200, easingCurve=QEasingCurve.OutCubic)
+        self._hover_scale_anim.valueChanged.connect(lambda v: self._set("_hover_scale", v))
         self._press_anim = QVariantAnimation(self, duration=120, easingCurve=QEasingCurve.OutCubic)
         self._press_anim.valueChanged.connect(lambda v: self._set("_press", v))
         self._armed_anim = QVariantAnimation(self, duration=420, easingCurve=QEasingCurve.InOutCubic)
@@ -88,10 +91,12 @@ class ToggleButton(QAbstractButton):
 
     def enterEvent(self, e):
         self._animate(self._hover_anim, self._hover, 1.0)
+        self._animate(self._hover_scale_anim, self._hover_scale, 1.0)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
         self._animate(self._hover_anim, self._hover, 0.0)
+        self._animate(self._hover_scale_anim, self._hover_scale, 0.0)
         super().leaveEvent(e)
 
     def mousePressEvent(self, e):
@@ -106,7 +111,7 @@ class ToggleButton(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         glow_pad = 14.0
-        scale = 1.0 - 0.015 * self._press
+        scale = 1.0 - 0.015 * self._press + 0.04 * self._hover_scale
         r = QRectF(self.rect()).adjusted(glow_pad, glow_pad / 2, -glow_pad, -glow_pad / 2)
         r = QRectF(r.center().x() - r.width() * scale / 2, r.center().y() - r.height() * scale / 2,
                    r.width() * scale, r.height() * scale)
@@ -117,7 +122,9 @@ class ToggleButton(QAbstractButton):
         # soft glow
         glow_col = _mix(qc(theme.ACCENT), qc(theme.GREEN), t)
         breathe = 0.5 + 0.5 * abs(1 - 2 * self._pulse)
-        strength = 0.10 + 0.10 * self._hover + 0.06 * breathe * t
+        strength = 0.10 + 0.15 * self._hover + 0.10 * breathe * t
+        if t > 0:  # armed/disable mode — stronger constant glow
+            strength = 0.14 + 0.08 * breathe
         if busy:
             strength = 0.12
         for i in range(7, 0, -1):
